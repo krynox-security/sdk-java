@@ -5,14 +5,14 @@ dependency (Gson).
 
 ```xml
 <dependency>
-  <groupId>id.krynox</groupId>
+  <groupId>net.krynox</groupId>
   <artifactId>krynox-captcha</artifactId>
   <version>0.2.0</version>
 </dependency>
 ```
 
 ```java
-import id.krynox.captcha.KrynoxCaptcha;
+import net.krynox.captcha.KrynoxCaptcha;
 
 KrynoxCaptcha krynox = new KrynoxCaptcha(System.getenv("KRYNOX_SECRET"));
 

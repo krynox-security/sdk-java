@@ -1,4 +1,4 @@
-package id.krynox.captcha;
+package net.krynox.captcha;
 
 import com.google.gson.Gson;
 import com.google.gson.JsonObject;
