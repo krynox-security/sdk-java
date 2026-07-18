@@ -6,12 +6,12 @@
 
   <groupId>id.krynox</groupId>
   <artifactId>krynox-captcha</artifactId>
-  <version>0.1.0</version>
+  <version>0.2.0</version>
   <packaging>jar</packaging>
 
   <name>Krynox Captcha SDK</name>
   <description>Official server-side verification SDK for Krynox Captcha.</description>
-  <url>https://krynox.id</url>
+  <url>https://krynox.net</url>
 
   <licenses>
     <license>
