@@ -9,6 +9,7 @@ import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.UUID;
 
 /**
  * Krynox Captcha — official server-side verification SDK (Java).
@@ -16,15 +17,27 @@ import java.util.List;
  * <pre>{@code
  * KrynoxCaptcha krynox = new KrynoxCaptcha(System.getenv("KRYNOX_SECRET"));
  * KrynoxCaptcha.Result r = krynox.verify(token, request.getRemoteAddr());
- * if (!r.success()) return;                 // reject
- * if ("high".equals(r.risk())) {            // add friction
- *   // email verification, manual review, ...
+ * if (!r.success()) return;                              // reject
+ * if ("high".equals(r.risk()) || r.reasons().contains("tor-exit")) {
+ *   // add friction: email verification, manual review, ...
  * }
  * }</pre>
  */
 public final class KrynoxCaptcha {
 
-  public static final String DEFAULT_ENDPOINT = "https://api.krynox.id/siteverify";
+  public static final String DEFAULT_ENDPOINT = "https://api.krynox.net/siteverify";
+
+  /** Machine-readable error codes returned by the API + SDK transport. */
+  public static final class ErrorCode {
+    public static final String MISSING_RESPONSE = "missing-input-response";
+    public static final String INVALID_RESPONSE = "invalid-input-response";
+    public static final String INVALID_SECRET = "invalid-input-secret";
+    public static final String RATE_LIMITED = "rate-limited";
+    public static final String TIMEOUT = "timeout";
+    public static final String REQUEST_FAILED = "request-failed";
+
+    private ErrorCode() {}
+  }
 
   private static final HttpClient CLIENT = HttpClient.newHttpClient();
   private static final Gson GSON = new Gson();
@@ -32,6 +45,13 @@ public final class KrynoxCaptcha {
   private final String secret;
   private final String endpoint;
   private final Duration timeout;
+  private final int retries;
+
+  /** A cryptographically verified AI agent (Web Bot Auth), when forwarded. */
+  public record Agent(boolean verified, String name, boolean allowlisted) {}
+
+  /** A device-attested real human (Private Access Token), when forwarded. */
+  public record Human(boolean attested, String method, String issuer) {}
 
   /** Outcome of a verification. */
   public record Result(
@@ -40,37 +60,68 @@ public final class KrynoxCaptcha {
       String risk,
       String hostname,
       String challengeTs,
-      List<String> errorCodes) {}
+      List<String> errorCodes,
+      List<String> reasons,
+      Agent agent,
+      Human human) {}
 
   /** Outcome of a feedback report. */
   public record Feedback(boolean ok, boolean corrected) {}
 
+  /** Outcome of a content classification. */
+  public record Classification(
+      boolean ok,
+      Double score,
+      String classification,
+      List<String> reasons,
+      boolean blocked,
+      List<String> errorCodes) {}
+
   public KrynoxCaptcha(String secret) {
-    this(secret, DEFAULT_ENDPOINT, Duration.ofSeconds(5));
+    this(secret, DEFAULT_ENDPOINT, Duration.ofSeconds(5), 2);
   }
 
   public KrynoxCaptcha(String secret, String endpoint, Duration timeout) {
+    this(secret, endpoint, timeout, 2);
+  }
+
+  public KrynoxCaptcha(String secret, String endpoint, Duration timeout, int retries) {
     if (secret == null || secret.isEmpty()) {
       throw new IllegalArgumentException("KrynoxCaptcha: secret key is required");
     }
     this.secret = secret;
     this.endpoint = endpoint;
     this.timeout = timeout;
+    this.retries = retries;
   }
 
   /** Verify a captcha response token from the widget. */
   public Result verify(String response, String remoteip) {
+    return verify(response, remoteip, null);
+  }
+
+  /** Verify with no client IP. */
+  public Result verify(String response) {
+    return verify(response, null, null);
+  }
+
+  /** Verify, supplying an explicit idempotency key (else one is generated when retries {@literal >} 0). */
+  public Result verify(String response, String remoteip, String idempotencyKey) {
     if (response == null || response.isEmpty()) {
-      return new Result(false, null, null, null, null, List.of("missing-input-response"));
+      return failed(ErrorCode.MISSING_RESPONSE);
     }
     JsonObject body = new JsonObject();
     body.addProperty("secret", secret);
     body.addProperty("response", response);
     if (remoteip != null) body.addProperty("remoteip", remoteip);
+    // A token is single-use, so a retried verify carries an idempotency key — the server returns the
+    // first outcome instead of failing the now-consumed token.
+    String key = idempotencyKey != null ? idempotencyKey : (retries > 0 ? UUID.randomUUID().toString() : null);
+    if (key != null) body.addProperty("idempotency_key", key);
 
     JsonObject data = post(endpoint, body);
     if (data == null) {
-      return new Result(false, null, null, null, null, List.of("request-failed"));
+      return failed(ErrorCode.REQUEST_FAILED);
     }
     return new Result(
         data.has("success") && data.get("success").getAsBoolean(),
@@ -78,46 +129,119 @@ public final class KrynoxCaptcha {
         str(data, "risk"),
         str(data, "hostname"),
         str(data, "challenge_ts"),
-        arr(data, "error-codes"));
-  }
-
-  /** Verify with no client IP. */
-  public Result verify(String response) {
-    return verify(response, null);
+        arr(data, "error-codes"),
+        arr(data, "reasons"),
+        agent(data),
+        human(data));
   }
 
   /**
-   * Report detection-quality feedback ("human" | "bot"). Flagging an auto-blocked IP as
-   * "human" un-blocks it server-side (false-positive correction).
+   * Report detection-quality feedback ("human" | "bot"). Flagging an auto-blocked IP as "human"
+   * un-blocks it server-side (false-positive correction).
    */
   public Feedback feedback(String label, String ip, String note) {
-    String fb = endpoint.replaceFirst("/siteverify$", "/feedback");
     JsonObject body = new JsonObject();
     body.addProperty("secret", secret);
     body.addProperty("label", label);
     if (ip != null) body.addProperty("ip", ip);
     if (note != null) body.addProperty("note", note);
 
-    JsonObject data = post(fb, body);
+    JsonObject data = post(derive("/feedback"), body);
     if (data == null) return new Feedback(false, false);
     return new Feedback(
         data.has("ok") && data.get("ok").getAsBoolean(),
         data.has("corrected") && data.get("corrected").getAsBoolean());
   }
 
-  private JsonObject post(String url, JsonObject body) {
-    try {
-      HttpRequest req =
-          HttpRequest.newBuilder(URI.create(url))
-              .timeout(timeout)
-              .header("content-type", "application/json")
-              .POST(HttpRequest.BodyPublishers.ofString(body.toString()))
-              .build();
-      HttpResponse<String> res = CLIENT.send(req, HttpResponse.BodyHandlers.ofString());
-      return GSON.fromJson(res.body(), JsonObject.class);
-    } catch (Exception e) {
-      return null;
+  /** Score a content string for spam/abuse. */
+  public Classification classify(String text, String ip) {
+    JsonObject body = new JsonObject();
+    body.addProperty("secret", secret);
+    if (text != null) body.addProperty("text", text);
+    if (ip != null) body.addProperty("ip", ip);
+    return classifyResult(post(derive("/classify"), body));
+  }
+
+  /** Score a map of form fields for spam/abuse. */
+  public Classification classifyFields(JsonObject fields, String ip) {
+    JsonObject body = new JsonObject();
+    body.addProperty("secret", secret);
+    if (fields != null) body.add("fields", fields);
+    if (ip != null) body.addProperty("ip", ip);
+    return classifyResult(post(derive("/classify"), body));
+  }
+
+  private Classification classifyResult(JsonObject data) {
+    if (data == null) {
+      return new Classification(false, null, null, List.of(), false, List.of(ErrorCode.REQUEST_FAILED));
     }
+    return new Classification(
+        data.has("ok") && data.get("ok").getAsBoolean(),
+        num(data, "score"),
+        str(data, "classification"),
+        arr(data, "reasons"),
+        data.has("blocked") && data.get("blocked").getAsBoolean(),
+        arr(data, "error-codes"));
+  }
+
+  private Result failed(String code) {
+    return new Result(false, null, null, null, null, List.of(code), List.of(), null, null);
+  }
+
+  private String derive(String path) {
+    return endpoint.replaceFirst("/siteverify$", path);
+  }
+
+  /** POST JSON, retrying transient failures (network / 429 / 5xx). Returns the parsed body or null. */
+  private JsonObject post(String url, JsonObject body) {
+    HttpRequest req =
+        HttpRequest.newBuilder(URI.create(url))
+            .timeout(timeout)
+            .header("content-type", "application/json")
+            .POST(HttpRequest.BodyPublishers.ofString(body.toString()))
+            .build();
+    for (int attempt = 0; attempt <= retries; attempt++) {
+      try {
+        HttpResponse<String> res = CLIENT.send(req, HttpResponse.BodyHandlers.ofString());
+        int status = res.statusCode();
+        if ((status == 429 || status >= 500) && attempt < retries) {
+          sleep(attempt);
+          continue;
+        }
+        return GSON.fromJson(res.body(), JsonObject.class);
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+        return null;
+      } catch (Exception e) {
+        if (attempt >= retries) return null;
+        sleep(attempt);
+      }
+    }
+    return null;
+  }
+
+  private static void sleep(int attempt) {
+    try {
+      Thread.sleep(Math.min(1000L, 100L * (1L << attempt)));
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+    }
+  }
+
+  private static Agent agent(JsonObject data) {
+    if (!data.has("agent") || !data.get("agent").isJsonObject()) return null;
+    JsonObject a = data.getAsJsonObject("agent");
+    return new Agent(
+        a.has("verified") && a.get("verified").getAsBoolean(),
+        str(a, "name"),
+        a.has("allowlisted") && a.get("allowlisted").getAsBoolean());
+  }
+
+  private static Human human(JsonObject data) {
+    if (!data.has("human") || !data.get("human").isJsonObject()) return null;
+    JsonObject h = data.getAsJsonObject("human");
+    return new Human(
+        h.has("attested") && h.get("attested").getAsBoolean(), str(h, "method"), str(h, "issuer"));
   }
 
   private static String str(JsonObject o, String k) {
