@@ -72,7 +72,7 @@ krynox.feedback("bot", suspiciousIp, null);
 - `classify(text, ip)` / `classifyFields(JsonObject fields, ip) → Classification`
 - `feedback(label, ip, note) → Feedback` — `label` is `"human"` or `"bot"`
 
-`Result`: `success()`, `score()`, `risk()`, `hostname()`, `challengeTs()`, `errorCodes()`, `reasons()`, `agent()`, `human()`
+`Result`: `success()`, `score()`, `risk()`, `hostname()`, `challengeTs()`, `action()`, `cdata()`, `errorCodes()`, `reasons()`, `agent()`, `human()`
 `Classification`: `ok()`, `score()`, `classification()`, `reasons()`, `blocked()`, `errorCodes()`.
 Error codes: `KrynoxCaptcha.ErrorCode.RATE_LIMITED`, etc.
 

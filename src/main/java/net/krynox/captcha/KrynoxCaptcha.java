@@ -63,7 +63,9 @@ public final class KrynoxCaptcha {
       List<String> errorCodes,
       List<String> reasons,
       Agent agent,
-      Human human) {}
+      Human human,
+      String action,
+      String cdata) {}
 
   /** Outcome of a feedback report. */
   public record Feedback(boolean ok, boolean corrected) {}
@@ -132,7 +134,9 @@ public final class KrynoxCaptcha {
         arr(data, "error-codes"),
         arr(data, "reasons"),
         agent(data),
-        human(data));
+        human(data),
+        str(data, "action"),
+        str(data, "cdata"));
   }
 
   /**
@@ -185,7 +189,7 @@ public final class KrynoxCaptcha {
   }
 
   private Result failed(String code) {
-    return new Result(false, null, null, null, null, List.of(code), List.of(), null, null);
+    return new Result(false, null, null, null, null, List.of(code), List.of(), null, null, null, null);
   }
 
   private String derive(String path) {
