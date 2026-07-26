@@ -21,6 +21,31 @@ permissions:
   contents: read
 
 jobs:
+  dependency-audit:
+    name: Dependency Audit (CycloneDX + OSV)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@c1e323688fd81a25caa38c78aa6df2d33d3e20d9 # v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: maven
+      - name: Resolve transitive dependencies into CycloneDX
+        run: mvn -B org.cyclonedx:cyclonedx-maven-plugin:2.9.1:makeAggregateBom -DskipTests
+      - name: Install checksum-verified OSV-Scanner
+        run: |
+          set -euo pipefail
+          url="https://github.com/google/osv-scanner/releases/download/v2.3.8/osv-scanner_linux_amd64"
+          curl --fail --silent --show-error --location --retry 3 --retry-all-errors "$url" -o /tmp/osv-scanner
+          echo "bc98e15319ed0d515e3f9235287ba53cdc5535d576d24fd573978ecfe9ab92dc  /tmp/osv-scanner" | sha256sum -c -
+          sudo install -m 0755 /tmp/osv-scanner /usr/local/bin/osv-scanner
+      - name: Gate on any vulnerable resolved component
+        run: osv-scanner scan source -L target/bom.json
+
   opengrep:
     name: OpenGrep (SAST)
     runs-on: ubuntu-latest
