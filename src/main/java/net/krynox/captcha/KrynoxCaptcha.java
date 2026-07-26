@@ -9,6 +9,7 @@ import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 /**
@@ -26,6 +27,12 @@ import java.util.UUID;
 public final class KrynoxCaptcha {
 
   public static final String DEFAULT_ENDPOINT = "https://api.krynox.net/siteverify";
+
+  /** Package version — kept in lockstep with pom.xml (asserted by a test). */
+  public static final String VERSION = "0.1.0";
+
+  /** Sent as {@code User-Agent} on every request, so the API can attribute traffic to SDK + version. */
+  public static final String USER_AGENT = "krynox-captcha-java/" + VERSION;
 
   /** Machine-readable error codes returned by the API + SDK transport. */
   public static final class ErrorCode {
@@ -166,11 +173,18 @@ public final class KrynoxCaptcha {
     return classifyResult(post(derive("/classify"), body));
   }
 
-  /** Score a map of form fields for spam/abuse. */
-  public Classification classifyFields(JsonObject fields, String ip) {
+  /**
+   * Score a map of form fields for spam/abuse. The data plane joins the field values into one
+   * document, so values are plain strings.
+   */
+  public Classification classifyFields(Map<String, String> fields, String ip) {
     JsonObject body = new JsonObject();
     body.addProperty("secret", secret);
-    if (fields != null) body.add("fields", fields);
+    if (fields != null) {
+      JsonObject json = new JsonObject();
+      fields.forEach(json::addProperty);
+      body.add("fields", json);
+    }
     if (ip != null) body.addProperty("ip", ip);
     return classifyResult(post(derive("/classify"), body));
   }
@@ -192,8 +206,17 @@ public final class KrynoxCaptcha {
     return new Result(false, null, null, null, null, List.of(code), List.of(), null, null, null, null);
   }
 
+  /**
+   * Derive a sibling endpoint ("/classify", "/feedback") from the configured verify endpoint. An
+   * endpoint ending in {@code /siteverify} (a trailing slash is ignored) has that suffix replaced;
+   * anything else is treated as a base URL and the path is appended.
+   */
   private String derive(String path) {
-    return endpoint.replaceFirst("/siteverify$", path);
+    String base = endpoint.endsWith("/") ? endpoint.substring(0, endpoint.length() - 1) : endpoint;
+    if (base.endsWith("/siteverify")) {
+      base = base.substring(0, base.length() - "/siteverify".length());
+    }
+    return base + path;
   }
 
   /** POST JSON, retrying transient failures (network / 429 / 5xx). Returns the parsed body or null. */
@@ -202,6 +225,7 @@ public final class KrynoxCaptcha {
         HttpRequest.newBuilder(URI.create(url))
             .timeout(timeout)
             .header("content-type", "application/json")
+            .header("user-agent", USER_AGENT)
             .POST(HttpRequest.BodyPublishers.ofString(body.toString()))
             .build();
     for (int attempt = 0; attempt <= retries; attempt++) {

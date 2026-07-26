@@ -11,9 +11,12 @@ import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -22,6 +25,8 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -35,12 +40,13 @@ import org.junit.jupiter.api.TestMethodOrder;
  * (com.sun.net.httpserver.HttpServer). Covers: happy-path golden-fixture parsing +
  * exact body shape (remoteip omitted when absent), 500→200 and 429→200 retries with
  * a stable idempotency key, exhausted retries, timeout, API failure parsing,
- * classify()/feedback(), and that "honeypot"/"sitekey" are never sent.
+ * classify()/classifyFields()/feedback(), the User-Agent header, both derived-URL
+ * shapes, and that "honeypot"/"sitekey" are never sent.
  */
 @TestMethodOrder(MethodOrderer.OrderAnnotation.class)
 final class IntegrationTest {
 
-  record Recorded(String path, JsonObject body, String raw) {}
+  record Recorded(String path, JsonObject body, String raw, String userAgent) {}
 
   private static final String SECRET = "kcps_test_secret";
   private static final List<Recorded> recorded = Collections.synchronizedList(new ArrayList<>());
@@ -78,7 +84,7 @@ final class IntegrationTest {
     String raw = new String(ex.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
     JsonObject body =
         raw.isEmpty() ? new JsonObject() : JsonParser.parseString(raw).getAsJsonObject();
-    recorded.add(new Recorded(path, body, raw));
+    recorded.add(new Recorded(path, body, raw, ex.getRequestHeaders().getFirst("User-Agent")));
     int n = hits.computeIfAbsent(path, k -> new AtomicInteger()).incrementAndGet();
     switch (path) {
       case "/siteverify", "/sv-remoteip" -> send(ex, 200, golden.get("verify").toString());
@@ -104,8 +110,11 @@ final class IntegrationTest {
           // client timed out and went away — expected in the timeout scenario
         }
       }
-      case "/classify" -> send(ex, 200, golden.get("classify").toString());
-      case "/feedback" -> send(ex, 200, "{\"ok\":true,\"corrected\":true}");
+        // Both derived-URL shapes: `<base>/siteverify` collapses to `<base>/classify`, while a
+        // plain base endpoint (`/base`, with or without a trailing slash) appends to give
+        // `/base/classify`.
+      case "/classify", "/base/classify" -> send(ex, 200, golden.get("classify").toString());
+      case "/feedback", "/base/feedback" -> send(ex, 200, "{\"ok\":true,\"corrected\":true}");
       default -> send(ex, 404, "{\"error\":\"not-found\"}");
     }
   }
@@ -270,10 +279,73 @@ final class IntegrationTest {
 
   @Test
   @Order(10)
-  void honeypotAndSitekeyNeverSent() {
+  void classifyFieldsSendsTheMapAsAJsonObject() {
+    KrynoxCaptcha k = new KrynoxCaptcha(SECRET, base + "/siteverify", Duration.ofSeconds(2));
+    // LinkedHashMap: the assertion below pins the serialized body byte-for-byte.
+    Map<String, String> fields = new LinkedHashMap<>();
+    fields.put("name", "Ada");
+    fields.put("message", "cheap pills, buy now");
+    KrynoxCaptcha.Classification c = k.classifyFields(fields, "203.0.113.9");
+    assertTrue(c.ok());
+    assertEquals("NEUTRAL", c.classification());
+
+    List<Recorded> reqs = at("/classify");
+    assertEquals(2, reqs.size(), "second /classify hit");
+    Recorded req = reqs.get(1);
+    assertEquals(Set.of("secret", "fields", "ip"), req.body().keySet());
+    assertEquals(
+        "{\"secret\":\""
+            + SECRET
+            + "\",\"fields\":{\"name\":\"Ada\",\"message\":\"cheap pills, buy now\"},"
+            + "\"ip\":\"203.0.113.9\"}",
+        req.raw(),
+        "Map converts to the same JSON body the old JsonObject overload produced");
+  }
+
+  @Test
+  @Order(11)
+  void deriveReplacesTheSiteverifySuffixEvenWithATrailingSlash() {
+    KrynoxCaptcha k = new KrynoxCaptcha(SECRET, base + "/siteverify/", Duration.ofSeconds(2), 0);
+    assertTrue(k.classify("spam", null).ok());
+    assertTrue(k.feedback("bot", null, null).ok());
+    assertEquals(3, at("/classify").size(), "trailing slash still collapses to /classify");
+    assertEquals(2, at("/feedback").size(), "trailing slash still collapses to /feedback");
+  }
+
+  @Test
+  @Order(12)
+  void deriveAppendsToABaseEndpoint() {
+    for (String endpoint : List.of(base + "/base", base + "/base/")) {
+      KrynoxCaptcha k = new KrynoxCaptcha(SECRET, endpoint, Duration.ofSeconds(2), 0);
+      assertTrue(k.classify("spam", null).ok(), endpoint);
+      assertTrue(k.feedback("bot", null, null).ok(), endpoint);
+    }
+    assertEquals(2, at("/base/classify").size());
+    assertEquals(2, at("/base/feedback").size());
+    assertEquals(0, at("/base").size(), "a base endpoint is never POSTed a classify payload");
+  }
+
+  @Test
+  @Order(13)
+  void versionConstantMatchesThePom() throws IOException {
+    String pom = Files.readString(Path.of("pom.xml"), StandardCharsets.UTF_8);
+    Matcher m =
+        Pattern.compile(
+                "<artifactId>krynox-captcha</artifactId>\\s*<version>([^<]+)</version>")
+            .matcher(pom);
+    assertTrue(m.find(), "found the project version in pom.xml");
+    assertEquals(m.group(1), KrynoxCaptcha.VERSION, "VERSION must track pom.xml");
+  }
+
+  @Test
+  @Order(20)
+  void userAgentSentOnEveryRequestAndNoHoneypotOrSitekey() {
+    assertEquals("krynox-captcha-java/0.1.0", KrynoxCaptcha.USER_AGENT);
     synchronized (recorded) {
       assertFalse(recorded.isEmpty(), "requests were recorded");
       for (Recorded req : recorded) {
+        assertEquals(
+            KrynoxCaptcha.USER_AGENT, req.userAgent(), "User-Agent on " + req.path());
         assertFalse(req.raw().contains("honeypot"), "no honeypot field ever sent");
         assertFalse(req.raw().contains("sitekey"), "no sitekey field ever sent");
       }

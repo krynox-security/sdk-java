@@ -44,7 +44,8 @@ if (r.human() != null && r.human().attested()) { /* proven human, skip friction 
 ### Content classification (spam/abuse)
 
 ```java
-KrynoxCaptcha.Classification c = krynox.classify(comment, clientIp); // or classifyFields(json, ip)
+KrynoxCaptcha.Classification c = krynox.classify(comment, clientIp);
+// or score a whole form: classifyFields(Map.of("name", name, "message", comment), clientIp)
 if (c.blocked() || "BAD".equals(c.classification())) {
   response.sendError(400, "rejected");
 }
@@ -69,13 +70,19 @@ krynox.feedback("bot", suspiciousIp, null);
 ### API
 - `new KrynoxCaptcha(secret)` or `new KrynoxCaptcha(secret, endpoint, Duration timeout[, int retries])`
 - `verify(response[, remoteip[, idempotencyKey]]) → Result`
-- `classify(text, ip)` / `classifyFields(JsonObject fields, ip) → Classification`
+- `classify(text, ip)` / `classifyFields(Map<String, String> fields, ip) → Classification`
 - `feedback(label, ip, note) → Feedback` — `label` is `"human"` or `"bot"`
 
 `Result`: `success()`, `score()`, `risk()`, `hostname()`, `challengeTs()`, `action()`, `cdata()`, `errorCodes()`, `reasons()`, `agent()`, `human()`
 `Classification`: `ok()`, `score()`, `classification()`, `reasons()`, `blocked()`, `errorCodes()`.
 Error codes: `KrynoxCaptcha.ErrorCode.RATE_LIMITED`, etc.
 
-Self-hosting? Pass an endpoint like `https://captcha.your-domain/siteverify`.
+Self-hosting? Pass an endpoint like `https://captcha.your-domain/siteverify`, or just the base
+URL `https://captcha.your-domain`. `classify` and `feedback` derive their URLs from it: a
+`/siteverify` suffix is replaced, otherwise the path is appended.
+
+Every request carries `User-Agent: krynox-captcha-java/0.1.0` (`KrynoxCaptcha.USER_AGENT`), so
+API traffic is attributable to SDK and version. Gson stays an implementation detail — it never
+appears in the public API.
 
 MIT licensed. Docs: <https://docs.krynox.net>
