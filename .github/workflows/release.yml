@@ -2,7 +2,7 @@ name: Release
 
 # Publishes to Maven Central (Sonatype Central Portal) on a version tag. Dormant until tagged.
 # Requires secrets: MAVEN_CENTRAL_USERNAME, MAVEN_CENTRAL_PASSWORD (Central Portal user token),
-# MAVEN_GPG_PRIVATE_KEY (ASCII-armored), MAVEN_GPG_PASSPHRASE. The id.krynox namespace must be
+# MAVEN_GPG_PRIVATE_KEY (ASCII-armored), MAVEN_GPG_PASSPHRASE. The net.krynox namespace must be
 # verified once on the Central Portal before the first publish.
 on:
   push:
