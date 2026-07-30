@@ -1,0 +1,52 @@
+{
+  "pom.xml": {
+    "mtime": 1784713631.474841,
+    "ast_hash": "36b3a5089a2bff6119073150841c693e",
+    "semantic_hash": "36b3a5089a2bff6119073150841c693e"
+  },
+  "src/main/java/net/krynox/captcha/KrynoxCaptcha.java": {
+    "mtime": 1785091560.5860715,
+    "ast_hash": "eab60081fbef346874513dcbfa0c52a3",
+    "semantic_hash": "eab60081fbef346874513dcbfa0c52a3"
+  },
+  "src/test/java/net/krynox/captcha/GoldenContractTest.java": {
+    "mtime": 1784711273.4331107,
+    "ast_hash": "4ba45b22526670e510c60dd9c68fba80",
+    "semantic_hash": "4ba45b22526670e510c60dd9c68fba80"
+  },
+  "src/test/java/net/krynox/captcha/IntegrationTest.java": {
+    "mtime": 1785091605.0262675,
+    "ast_hash": "5b40df82e15737daf41d88d239fa7837",
+    "semantic_hash": "5b40df82e15737daf41d88d239fa7837"
+  },
+  "src/test/resources/golden-v1.json": {
+    "mtime": 1784711273.4331107,
+    "ast_hash": "9bc84d8c56fffa4645bf848f13362069",
+    "semantic_hash": "9bc84d8c56fffa4645bf848f13362069"
+  },
+  ".github/workflows/ci.yml": {
+    "mtime": 1784711273.4275458,
+    "ast_hash": "7267e5bad9aaf2c1532eeda8d644bf52",
+    "semantic_hash": ""
+  },
+  ".github/workflows/release.yml": {
+    "mtime": 1785074120.258696,
+    "ast_hash": "99f14583ca48ed04dd737d74bc2f2d95",
+    "semantic_hash": ""
+  },
+  ".github/workflows/security.yml": {
+    "mtime": 1784954722.089471,
+    "ast_hash": "31fd0468c69df3dc4536a9368a1b2f60",
+    "semantic_hash": ""
+  },
+  "CHANGELOG.md": {
+    "mtime": 1785091644.2984397,
+    "ast_hash": "8b6778754a603acfea6547c51bedbd34",
+    "semantic_hash": ""
+  },
+  "README.md": {
+    "mtime": 1785091634.4213965,
+    "ast_hash": "62a55691545fcb7a22189ace8da4e7a9",
+    "semantic_hash": ""
+  }
+}
